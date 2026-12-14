@@ -271,10 +271,10 @@ test("index renders as a subscript", () => {
 });
 
 test("let bindings become an aligned block of definitions", () => {
-    const fnDef = { name: "f", params: ["x", "y"], body: letIn("d", sub(x, y), mul(v("d"), v("d"))) };
+    const fnDef = { name: "f", params: ["x", "y"], body: letIn("d", sub(x, y), mul(v("d"), x)) };
     assert.strictEqual(
         latex.emitFunction(fnDef),
-        "\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d d\n\\end{aligned}\n",
+        "\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d x\n\\end{aligned}\n",
     );
 });
 
@@ -289,29 +289,29 @@ test("outputs render each field as its own function of the parameters", () => {
 // --- wrap -------------------------------------------------------------------
 
 const WRAP_SINGLE = { name: "f", params: ["x"], body: mul(num(2), v("x")) };
-const WRAP_ALIGNED = { name: "f", params: ["x", "y"], body: letIn("d", sub(x, y), mul(v("d"), v("d"))) };
+const WRAP_ALIGNED = { name: "f", params: ["x", "y"], body: letIn("d", sub(x, y), mul(v("d"), x)) };
 const WRAP_SUITE = { name: "frame", params: ["t"], body: outputs({ a: v("t"), b: add(v("t"), num(1)) }) };
 
 const WRAP_EXPECTED = {
     none: {
         single: "f\\left(x\\right) = 2 x\n",
-        aligned: "\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d d\n\\end{aligned}\n",
+        aligned: "\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d x\n\\end{aligned}\n",
         suite: "\\begin{aligned}\n  a\\left(t\\right) &= t \\\\\n  b\\left(t\\right) &= t + 1\n\\end{aligned}\n",
     },
     inline: {
         single: "$f\\left(x\\right) = 2 x$\n",
-        aligned: "$\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d d\n\\end{aligned}$\n",
+        aligned: "$\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d x\n\\end{aligned}$\n",
         suite: "$\\begin{aligned}\n  a\\left(t\\right) &= t \\\\\n  b\\left(t\\right) &= t + 1\n\\end{aligned}$\n",
     },
     display: {
         single: "$$\nf\\left(x\\right) = 2 x\n$$\n",
-        aligned: "$$\n\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d d\n\\end{aligned}\n$$\n",
+        aligned: "$$\n\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d x\n\\end{aligned}\n$$\n",
         suite: "$$\n\\begin{aligned}\n  a\\left(t\\right) &= t \\\\\n  b\\left(t\\right) &= t + 1\n\\end{aligned}\n$$\n",
     },
     equation: {
         single: "\\begin{equation}\nf\\left(x\\right) = 2 x\n\\end{equation}\n",
         aligned:
-            "\\begin{equation}\n\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d d\n\\end{aligned}\n\\end{equation}\n",
+            "\\begin{equation}\n\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d x\n\\end{aligned}\n\\end{equation}\n",
         suite:
             "\\begin{equation}\n\\begin{aligned}\n  a\\left(t\\right) &= t \\\\\n  b\\left(t\\right) &= t + 1\n\\end{aligned}\n\\end{equation}\n",
     },
@@ -319,7 +319,7 @@ const WRAP_EXPECTED = {
         single:
             "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\[\nf\\left(x\\right) = 2 x\n\\]\n\\end{document}\n",
         aligned:
-            "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\[\n\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d d\n\\end{aligned}\n\\]\n\\end{document}\n",
+            "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\[\n\\begin{aligned}\n  d &= x - y \\\\\n  f\\left(x, y\\right) &= d x\n\\end{aligned}\n\\]\n\\end{document}\n",
         suite:
             "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\[\n\\begin{aligned}\n  a\\left(t\\right) &= t \\\\\n  b\\left(t\\right) &= t + 1\n\\end{aligned}\n\\]\n\\end{document}\n",
     },
@@ -483,6 +483,270 @@ test('every sample compiles with pdflatex in wrap "document" mode', { skip: pdfl
                 res.ok,
                 `${label} failed to compile${res.failure ? ` (${res.failure})` : ""}${res.pdfOk ? "" : "; no PDF produced"}:\n${relevantLogLines(res.log)}\n--- source ---\n${source}`,
             );
+        });
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// ---------------------------------------------------------------------------
+// normalize3 rendering (generated names, squares, repeated guards, field
+// access)
+// ---------------------------------------------------------------------------
+
+const { fn: fnTag } = require("../index.js");
+const { normalize3, len3 } = require("../math/index.js");
+
+const xyz = ["x", "y", "z"];
+const NORMALIZED_X = fnTag`g(x, y, z):
+  let n = normalize3(x, y, z);
+  return n.x;`;
+
+test("normalize3: the generated length name renders as \\ell, not as its counter", () => {
+    assert.strictEqual(
+        latex.emitFunction(NORMALIZED_X),
+        [
+            "\\begin{aligned}",
+            "  \\ell &= \\sqrt{x^{2} + y^{2} + z^{2}} \\\\",
+            "  n_{x} &= \\begin{cases} \\frac{x}{\\ell} & \\text{if } \\left\\lvert \\ell \\right\\rvert > 0.000001 \\\\ 0 & \\text{otherwise} \\end{cases} \\\\",
+            "  n_{y} &= \\begin{cases} \\frac{y}{\\ell} & \\text{if } \\left\\lvert \\ell \\right\\rvert > 0.000001 \\\\ 1 & \\text{otherwise} \\end{cases} \\\\",
+            "  n_{z} &= \\begin{cases} \\frac{z}{\\ell} & \\text{if } \\left\\lvert \\ell \\right\\rvert > 0.000001 \\\\ 0 & \\text{otherwise} \\end{cases} \\\\",
+            "  g\\left(x, y, z\\right) &= n_{x}",
+            "\\end{aligned}",
+            "",
+        ].join("\n"),
+    );
+});
+
+test("normalize3: two calls in one function get numbered \\ell_{1}, \\ell_{2}", () => {
+    const def = fnTag`g(a, b, c, d, e, f):
+  let p = normalize3(a, b, c);
+  let q = normalize3(d, e, f);
+  return p.x + q.x;`;
+    const out = latex.emitFunction(def);
+    assert.ok(out.includes("\\ell_{1} &= \\sqrt{a^{2} + b^{2} + c^{2}}"), out);
+    assert.ok(out.includes("\\ell_{2} &= \\sqrt{d^{2} + e^{2} + f^{2}}"), out);
+    assert.ok(!out.includes("efMathNrmLen"), out);
+});
+
+test("a product of two identical factors renders as a square; other products are unchanged", () => {
+    assert.strictEqual(tex(mul(x, x)), "x^{2}");
+    assert.strictEqual(tex(mul(add(x, y), add(x, y))), "\\left(x + y\\right)^{2}");
+    assert.strictEqual(tex(mul(x, y)), "x y");
+    assert.strictEqual(tex(mul(num(2), num(2))), "2 \\cdot 2");
+    assert.strictEqual(tex(call("sqrt", len3(x, y, v("z"))), ["x", "y", "z"]), "\\sqrt{\\sqrt{x^{2} + y^{2} + z^{2}}}");
+});
+
+test("a select repeating its enclosing condition collapses to the branch that condition picks", () => {
+    const c = cmp(x, ">", num(0));
+    assert.strictEqual(tex(select(c, select(c, y, num(7)), num(1))), "\\begin{cases} y & \\text{if } x > 0 \\\\ 1 & \\text{otherwise} \\end{cases}");
+    assert.strictEqual(tex(select(c, num(1), select(c, num(7), y))), "\\begin{cases} 1 & \\text{if } x > 0 \\\\ y & \\text{otherwise} \\end{cases}");
+    const d = cmp(y, ">", num(0));
+    assert.strictEqual(
+        tex(select(c, num(1), select(d, num(2), select(c, num(3), num(4))))),
+        "\\begin{cases} 1 & \\text{if } x > 0 \\\\ 2 & \\text{if } y > 0 \\\\ 4 & \\text{otherwise} \\end{cases}",
+    );
+    const other = cmp(x, "<", num(0));
+    assert.strictEqual(
+        tex(select(c, select(other, num(5), num(6)), num(1))),
+        "\\begin{cases} \\begin{cases} 5 & \\text{if } x < 0 \\\\ 6 & \\text{otherwise} \\end{cases} & \\text{if } x > 0 \\\\ 1 & \\text{otherwise} \\end{cases}",
+    );
+});
+
+test("field access on a multi-output result renders as a plain subscript, and still tells apart a name that collides with it", () => {
+    const def = fnTag`g(n_x, y, z):
+  let n = normalize3(n_x, y, z);
+  return n.x + n_x;`;
+    const out = latex.emitFunction(def);
+    assert.ok(out.includes("\\mathit{n\\_\\_x}"), out);
+    assert.ok(out.includes("\\mathit{n\\_x}"), out);
+});
+
+// ---------------------------------------------------------------------------
+// symbols option
+// ---------------------------------------------------------------------------
+
+const UNIT_3D = fnTag`unit(x, y, z):
+  let mag = sqrt(x^2 + y^2 + z^2);
+  return { nx: x / mag, ny: y / mag, nz: z / mag };`;
+const NORM_SYMBOL = "\\lVert\\mathbf{r}\\rVert";
+
+test("symbols: overrides a let name in its definition and in every body that uses it", () => {
+    assert.strictEqual(
+        latex.emitFunction(UNIT_3D, undefined, { symbols: { mag: NORM_SYMBOL } }),
+        [
+            "\\begin{aligned}",
+            "  \\lVert\\mathbf{r}\\rVert &= \\sqrt{x^{2} + y^{2} + z^{2}} \\\\",
+            "  \\mathit{nx}\\left(x, y, z\\right) &= \\frac{x}{\\lVert\\mathbf{r}\\rVert} \\\\",
+            "  \\mathit{ny}\\left(x, y, z\\right) &= \\frac{y}{\\lVert\\mathbf{r}\\rVert} \\\\",
+            "  \\mathit{nz}\\left(x, y, z\\right) &= \\frac{z}{\\lVert\\mathbf{r}\\rVert}",
+            "\\end{aligned}",
+            "",
+        ].join("\n"),
+    );
+});
+
+test("symbols: applies to parameters and output names, and wins over Greek mapping", () => {
+    const def = { name: "f", params: ["a", "theta"], body: outputs({ out: add(v("a"), v("theta")) }) };
+    assert.strictEqual(
+        latex.emitFunction(def, undefined, { symbols: { a: "A_0", theta: "\\vartheta", out: "\\Omega_{o}" } }),
+        "\\begin{aligned}\n  \\Omega_{o}\\left(A_0, \\vartheta\\right) &= A_0 + \\vartheta\n\\end{aligned}\n",
+    );
+});
+
+test("symbols: a multi-token override is never juxtaposed with another factor; a single symbol is", () => {
+    const def = { name: "f", params: ["a", "b"], body: mul(v("a"), v("b")) };
+    assert.strictEqual(latex.emitFunction(def, undefined, { symbols: { a: "\\lVert a \\rVert" } }), "f\\left(\\lVert a \\rVert, b\\right) = \\lVert a \\rVert \\cdot b\n");
+    assert.strictEqual(latex.emitFunction(def, undefined, { symbols: { a: "\\kappa" } }), "f\\left(\\kappa, b\\right) = \\kappa b\n");
+});
+
+test("symbols: names without an override are untouched, and other targets ignore the option", () => {
+    assert.strictEqual(latex.emitFunction(UNIT_3D, undefined, { symbols: {} }), latex.emitFunction(UNIT_3D));
+    assert.strictEqual(emitters.js.emitFunction(UNIT_3D, undefined, { symbols: { mag: NORM_SYMBOL } }), emitters.js.emitFunction(UNIT_3D));
+});
+
+test("symbols: rejects anything but an object of non-empty strings", () => {
+    for (const bad of [null, "mag", ["mag"], 3]) {
+        assert.throws(() => latex.emitFunction(UNIT_3D, undefined, { symbols: bad }), /symbols must be an object/);
+    }
+    assert.throws(() => latex.emitFunction(UNIT_3D, undefined, { symbols: { mag: 3 } }), /symbols\.mag must be a non-empty LaTeX string/);
+    assert.throws(() => latex.emitFunction(UNIT_3D, undefined, { symbols: { mag: "  " } }), /symbols\.mag must be a non-empty LaTeX string/);
+});
+
+// ---------------------------------------------------------------------------
+// vectors option
+// ---------------------------------------------------------------------------
+
+const VECTORS = {
+    inputs: { r: xyz },
+    outputs: { r: { accent: "hat", components: ["nx", "ny", "nz"] } },
+};
+const SYMBOLS = { mag: NORM_SYMBOL };
+const TUPLE =
+    "\\left(\\frac{x}{\\lVert\\mathbf{r}\\rVert}, \\frac{y}{\\lVert\\mathbf{r}\\rVert}, \\frac{z}{\\lVert\\mathbf{r}\\rVert}\\right)";
+
+test("vectors: a unit-vector suite becomes one equation with the vector step in the middle", () => {
+    assert.strictEqual(
+        latex.emitFunction(UNIT_3D, undefined, { symbols: SYMBOLS, vectors: VECTORS }),
+        `\\begin{aligned}\n  \\lVert\\mathbf{r}\\rVert &= \\sqrt{x^{2} + y^{2} + z^{2}} \\\\\n  \\hat{\\mathbf{r}} &= \\frac{\\mathbf{r}}{\\lVert\\mathbf{r}\\rVert} = ${TUPLE}\n\\end{aligned}\n`,
+    );
+});
+
+test('vectors: style "arrow" uses \\vec for every vector symbol, "bold" is the default', () => {
+    const arrow = latex.emitFunction(UNIT_3D, undefined, { symbols: SYMBOLS, vectors: { ...VECTORS, style: "arrow" } });
+    assert.ok(arrow.includes(`\\hat{\\vec{r}} &= \\frac{\\vec{r}}{\\lVert\\mathbf{r}\\rVert} = ${TUPLE}`), arrow);
+    const bold = latex.emitFunction(UNIT_3D, undefined, { symbols: SYMBOLS, vectors: { ...VECTORS, style: "bold" } });
+    assert.strictEqual(bold, latex.emitFunction(UNIT_3D, undefined, { symbols: SYMBOLS, vectors: VECTORS }));
+});
+
+test("vectors: an input group replaces its components in the signature of a single-output function", () => {
+    const def = fnTag`len(x, y, z, k):
+  return k * sqrt(x^2 + y^2 + z^2);`;
+    assert.strictEqual(
+        latex.emitFunction(def, undefined, { vectors: { inputs: { r: xyz } } }),
+        "\\operatorname{len}\\left(\\mathbf{r}, k\\right) = k \\sqrt{x^{2} + y^{2} + z^{2}}\n",
+    );
+    assert.strictEqual(
+        latex.emitFunction(def, undefined, { vectors: { inputs: { pos: xyz }, style: "arrow" } }),
+        "\\operatorname{len}\\left(\\vec{\\mathit{pos}}, k\\right) = k \\sqrt{x^{2} + y^{2} + z^{2}}\n",
+    );
+});
+
+test("vectors: the middle step is left out when it would not be justified", () => {
+    const guarded = fnTag`g(x, y, z):
+  let n = normalize3(x, y, z);
+  return { a: n.x, b: n.y, c: n.z };`;
+    const out = latex.emitFunction(guarded, undefined, { vectors: { inputs: { r: xyz }, outputs: { u: { accent: "hat", components: ["a", "b", "c"] } } } });
+    assert.ok(out.includes("\\hat{\\mathbf{u}} &= \\left(n_{x}, n_{y}, n_{z}\\right)"), out);
+    assert.ok(!out.includes("\\frac{\\mathbf{r}}"), out);
+
+    const mixedDenominators = fnTag`h(x, y, z):
+  return { a: x / 2, b: y / 3, c: z / 2 };`;
+    const mixed = latex.emitFunction(mixedDenominators, undefined, { vectors: { inputs: { r: xyz }, outputs: { u: ["a", "b", "c"] } } });
+    assert.ok(mixed.includes("\\mathbf{u} &= \\left(\\frac{x}{2}, \\frac{y}{3}, \\frac{z}{2}\\right)"), mixed);
+
+    const wrongOrder = fnTag`h(x, y, z):
+  return { a: y / 2, b: x / 2, c: z / 2 };`;
+    const swapped = latex.emitFunction(wrongOrder, undefined, { vectors: { inputs: { r: xyz }, outputs: { u: ["a", "b", "c"] } } });
+    assert.ok(!swapped.includes("\\frac{\\mathbf{r}}"), swapped);
+});
+
+test("vectors: outputs outside any group keep their own line, and accents map to their commands", () => {
+    const def = fnTag`h(x, y):
+  return { a: x + 1, b: y + 1, total: x + y };`;
+    for (const [accent, cmd] of [["hat", "\\hat"], ["bar", "\\bar"], ["tilde", "\\tilde"], ["dot", "\\dot"]]) {
+        const out = latex.emitFunction(def, undefined, { vectors: { outputs: { w: { accent, components: ["a", "b"] } } } });
+        assert.strictEqual(
+            out,
+            `\\begin{aligned}\n  ${cmd}{\\mathbf{w}} &= \\left(x + 1, y + 1\\right) \\\\\n  \\mathit{total}\\left(x, y\\right) &= x + y\n\\end{aligned}\n`,
+        );
+    }
+    const plain = latex.emitFunction(def, undefined, { vectors: { outputs: { w: ["a", "b"] } } });
+    assert.ok(plain.includes("  \\mathbf{w} &= \\left(x + 1, y + 1\\right)"), plain);
+});
+
+test("vectors: groups that match none of a function are ignored, partial matches throw", () => {
+    const def = fnTag`h(x, y):
+  return { a: x + 1, b: y + 1 };`;
+    assert.strictEqual(
+        latex.emitFunction(def, undefined, { vectors: { inputs: { r: ["p", "q", "s"] }, outputs: { u: ["p", "q"] } } }),
+        latex.emitFunction(def),
+    );
+    assert.throws(() => latex.emitFunction(def, undefined, { vectors: { inputs: { r: ["x", "y", "z"] } } }), /vector "r" in h has only some of its inputs \(missing z\)/);
+    assert.throws(() => latex.emitFunction(def, undefined, { vectors: { outputs: { u: ["a", "q"] } } }), /vector "u" in h has only some of its outputs \(missing q\)/);
+});
+
+test("vectors: rejects malformed configuration", () => {
+    const bad = (vectors, pattern) => assert.throws(() => latex.emitFunction(UNIT_3D, undefined, { vectors }), pattern);
+    bad(null, /vectors must be an object/);
+    bad({ inputz: {} }, /unknown vectors option "inputz"/);
+    bad({ style: "fancy" }, /unknown vectors\.style "fancy"/);
+    bad({ inputs: { r: ["x"] } }, /vectors\.inputs\.r\.? ?must be an array of at least two distinct identifier names/);
+    bad({ inputs: { r: ["x", "x"] } }, /at least two distinct/);
+    bad({ inputs: { r: ["x", "y"], s: ["y", "z"] } }, /"y" appears in both vectors\.inputs\.r and vectors\.inputs\.s/);
+    bad({ outputs: { u: { components: ["nx", "ny"], accent: "wide" } } }, /unknown vectors\.outputs\.u\.accent "wide"/);
+    bad({ outputs: { u: 5 } }, /must be an array of components or \{ components, accent \}/);
+});
+
+test("vectors and symbols apply across every function of an emitFile document", () => {
+    const other = fnTag`dist(x, y, z):
+  return sqrt(x^2 + y^2 + z^2);`;
+    const out = emitters.latex.emitFile([UNIT_3D, other], undefined, { wrap: "document", symbols: SYMBOLS, vectors: VECTORS });
+    assert.ok(out.includes("\\hat{\\mathbf{r}} &= \\frac{\\mathbf{r}}"), out);
+    assert.ok(out.includes("\\operatorname{dist}\\left(\\mathbf{r}\\right) = \\sqrt{x^{2} + y^{2} + z^{2}}"), out);
+});
+
+// Every notation fixture below is also parsed by a real KaTeX and compiled
+// by a real pdflatex when those are installed (CI installs both).
+const NOTATION_CASES = [
+    ["unit vector, bold", UNIT_3D, { symbols: SYMBOLS, vectors: VECTORS }],
+    ["unit vector, arrow", UNIT_3D, { symbols: SYMBOLS, vectors: { ...VECTORS, style: "arrow" } }],
+    ["symbols only", UNIT_3D, { symbols: SYMBOLS }],
+    ["normalize3 field access", NORMALIZED_X, {}],
+    ["normalize3 grouped", fnTag`g(x, y, z):
+  let n = normalize3(x, y, z);
+  return { a: n.x, b: n.y, c: n.z };`, { vectors: { inputs: { r: xyz }, outputs: { u: { accent: "hat", components: ["a", "b", "c"] } } } }],
+    ["accents", fnTag`h(x, y):
+  return { a: x + 1, b: y + 1 };`, { vectors: { inputs: { p: ["x", "y"] }, outputs: { w: { accent: "tilde", components: ["a", "b"] } } } }],
+];
+
+test("vector-notation output parses in KaTeX (strict), bare and in every math wrap", { skip: katexSkip }, () => {
+    for (const [label, def, opts] of NOTATION_CASES) {
+        assert.doesNotThrow(() => katexParse(latex.emitFunction(def, undefined, opts)), `${label} failed to parse`);
+        for (const wrap of ["inline", "display", "equation"]) {
+            const inner = innerMath(latex.emitFunction(def, undefined, { ...opts, wrap }), wrap);
+            assert.doesNotThrow(() => katexParse(inner), `${label} (wrap=${wrap}) failed to parse:\n${inner}`);
+        }
+    }
+});
+
+test('vector-notation output compiles with pdflatex in wrap "document" mode', { skip: pdflatexSkip }, () => {
+    const dir = tmpDir("exprforge-latex-notation-");
+    try {
+        NOTATION_CASES.forEach(([label, def, opts], i) => {
+            const source = latex.emitFunction(def, undefined, { ...opts, wrap: "document" });
+            const res = compileDocument(dir, `notation${i}`, source);
+            assert.ok(res.ok, `${label} failed to compile:\n${relevantLogLines(res.log)}\n--- source ---\n${source}`);
         });
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });

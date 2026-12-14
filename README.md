@@ -1634,7 +1634,7 @@ emit(root, "latex").source;
 
 ```latex
 \begin{aligned}
-  \mathit{disc} &= b b - 4 a c \\
+  \mathit{disc} &= b^{2} - 4 a c \\
   \operatorname{root}\left(a, b, c\right) &= \begin{cases} \frac{-b + \sqrt{\mathit{disc}}}{2 a} & \text{if } \mathit{disc} \geq 0 \\ 0 & \text{otherwise} \end{cases}
 \end{aligned}
 ```
@@ -1657,6 +1657,15 @@ Rendering choices:
   becomes `v_{\mathrm{max}}`, and other multi-letter names use
   `\mathit{}`.
 - **Numbers** in scientific notation render as `1.5 \times 10^{-9}`.
+- **Squares:** a product of two identical factors (`x * x`) renders as
+  `x^{2}`, so `len3`/`dot3` sums read `x^{2} + y^{2} + z^{2}`.
+- **Repeated conditions:** a `select` inside a branch of another `select`
+  with the identical condition collapses to the branch that condition
+  picks (this is what keeps `safeDiv`'s guard from appearing twice).
+- **Generated and field names:** the internal length name of
+  `normalize3()` renders as `\ell` (`\ell_{1}`, `\ell_{2}`, ... when a
+  function has several), and a field of a multi-output result, `n.x`,
+  renders as `n_{x}`.
 
 In the [live playground](https://theraccoonbear.github.io/exprforge/),
 the LaTeX card also shows a rendered KaTeX preview. It has two links,
@@ -1721,6 +1730,73 @@ holds exactly one preamble and one `document` environment, so
 several functions in one file, use `emitFile(fns, "latex", undefined, { wrap: "document" })`,
 which produces one document with one display block per function (see
 [docs/multi-function-files.md](docs/multi-function-files.md)).
+
+### Symbol overrides: `symbols`
+
+Pass `{ symbols: { name: "latex" } }` to typeset an identifier as a
+chosen LaTeX string. It applies to parameters, let-bound names and output
+names, in every place the name appears. The string is used verbatim; one
+that is not a single letter or command is treated like a multi-letter
+name for implicit multiplication (a `\cdot` is inserted next to it).
+
+```js
+const unit = fn`unit(x, y, z):
+  let mag = sqrt(x^2 + y^2 + z^2);
+  return { nx: x / mag, ny: y / mag, nz: z / mag };`;
+
+emit(unit, "latex", undefined, { symbols: { mag: "\\lVert\\mathbf{r}\\rVert" } }).source;
+```
+
+```latex
+\begin{aligned}
+  \lVert\mathbf{r}\rVert &= \sqrt{x^{2} + y^{2} + z^{2}} \\
+  \mathit{nx}\left(x, y, z\right) &= \frac{x}{\lVert\mathbf{r}\rVert} \\
+  \mathit{ny}\left(x, y, z\right) &= \frac{y}{\lVert\mathbf{r}\rVert} \\
+  \mathit{nz}\left(x, y, z\right) &= \frac{z}{\lVert\mathbf{r}\rVert}
+\end{aligned}
+```
+
+### Vector notation: `vectors`
+
+`vectors` groups scalar parameters and outputs into named vectors for
+display. It is presentation only: vectors are not part of the language,
+the AST is untouched, and no other target is affected.
+
+```js
+{
+  vectors: {
+    inputs:  { r: ["x", "y", "z"] },
+    outputs: { r: { accent: "hat", components: ["nx", "ny", "nz"] } },
+    style: "bold",
+  },
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `inputs` | `{ name: [component, ...] }`. The signature shows `\mathbf{name}` once instead of the components (bodies keep the components). |
+| `outputs` | `{ name: [component, ...] }` or `{ name: { components, accent } }`. The grouped outputs render as one equation, the tuple of their bodies. `accent` is `"none"` (default), `"hat"`, `"bar"`, `"tilde"` or `"dot"`. |
+| `style` | `"bold"` (default, `\mathbf{r}`) or `"arrow"` (`\vec{r}`). |
+
+Combined with the `symbols` example above, the unit-vector suite becomes
+one equation:
+
+```latex
+\begin{aligned}
+  \lVert\mathbf{r}\rVert &= \sqrt{x^{2} + y^{2} + z^{2}} \\
+  \hat{\mathbf{r}} &= \frac{\mathbf{r}}{\lVert\mathbf{r}\rVert} = \left(\frac{x}{\lVert\mathbf{r}\rVert}, \frac{y}{\lVert\mathbf{r}\rVert}, \frac{z}{\lVert\mathbf{r}\rVert}\right)
+\end{aligned}
+```
+
+The middle step `\frac{\mathbf{r}}{D}` appears only when it is exactly what
+the components say: every grouped output is a plain `numerator / D` with
+the same `D`, and the numerators are an input group's components in the
+same order. Otherwise (for example a guarded `select` per component) only
+the tuple is shown. A grouped output line carries no argument list. A
+group whose components are all present in a function applies to it, one
+with none present is ignored (so one options object can serve every
+function of an `emitFile` document), and one with only some present
+throws.
 
 ## Multiple named outputs
 

@@ -121,7 +121,13 @@ export function PlaygroundTool() {
     // function alone.
     const [wholeFile, setWholeFile] = useState(false);
 
-    const { error, functions, fileOutputs } = useExprForge(source);
+    // The loaded example's LaTeX notation options (symbols/vectors), and
+    // whether the toolbar toggle currently applies them. Null for an
+    // example (or hand-typed formula) that has none.
+    const [notation, setNotation] = useState<Record<string, unknown> | null>(null);
+    const [notationOn, setNotationOn] = useState(true);
+
+    const { error, functions, fileOutputs } = useExprForge(source, notation && notationOn ? notation : undefined);
     const showWholeFile = wholeFile && functions.length > 1;
     const languageIds = useMemo(() => Object.keys(LANGUAGE_META), []);
 
@@ -156,7 +162,10 @@ export function PlaygroundTool() {
 
     function loadExample(id: string) {
         const example = EXAMPLES.find((e) => e.id === id);
-        if (example) setSource(example.source);
+        if (!example) return;
+        setSource(example.source);
+        setNotation(example.latexOptions ?? null);
+        setNotationOn(true);
     }
 
     // Explicit, on-demand sharing -- NOT a live URL that mutates on
@@ -196,6 +205,12 @@ export function PlaygroundTool() {
                         ))}
                     </select>
                 </label>
+                {notation && (
+                    <label className="playground-notation">
+                        <input type="checkbox" checked={notationOn} onChange={(e) => setNotationOn(e.target.checked)} />
+                        <span>Vector notation (LaTeX card)</span>
+                    </label>
+                )}
                 <button type="button" className="playground-copy-link" onClick={copyLink}>
                     {linkCopied ? "Link copied" : "Copy link to this formula"}
                 </button>
