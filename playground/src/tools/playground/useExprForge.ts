@@ -41,12 +41,15 @@ export interface ExprForgeResult {
     fileOutputs: Record<string, CardResult>;
 }
 
-function emitFileOutputs(defs: FnDef[]): Record<string, CardResult> {
+// Emit options for the LaTeX card only (see Example.latexOptions).
+export type LatexOptions = Record<string, unknown>;
+
+function emitFileOutputs(defs: FnDef[], latexOptions?: LatexOptions): Record<string, CardResult> {
     const outputs: Record<string, CardResult> = {};
     if (defs.length < 2) return outputs;
     for (const lang of Object.keys(ExprForge.emitters)) {
         try {
-            const result = emitFile(defs, lang);
+            const result = emitFile(defs, lang, undefined, lang === "latex" ? latexOptions : undefined);
             outputs[lang] = { ok: true, ext: result.ext, source: result.source };
         } catch (e) {
             outputs[lang] = { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -55,21 +58,29 @@ function emitFileOutputs(defs: FnDef[]): Record<string, CardResult> {
     return outputs;
 }
 
-function emitLatexDocument(def: FnDef): string | null {
+function emitLatexDocument(def: FnDef, latexOptions?: LatexOptions): string | null {
     try {
-        return emit(def, "latex", undefined, { wrap: "document" }).source;
+        return emit(def, "latex", undefined, { ...latexOptions, wrap: "document" }).source;
     } catch {
         return null;
     }
 }
 
-function emitOutputs(def: FnDef): Record<string, CardResult> {
+function emitOutputs(def: FnDef, latexOptions?: LatexOptions): Record<string, CardResult> {
     const outputs: Record<string, CardResult> = {};
     for (const [lang, result] of Object.entries(emitMany(def))) {
         outputs[lang] =
             result.error === null
                 ? { ok: true, ext: result.ext as string, source: result.source as string }
                 : { ok: false, error: result.error };
+    }
+    if (latexOptions && outputs.latex?.ok) {
+        try {
+            const r = emit(def, "latex", undefined, latexOptions);
+            outputs.latex = { ok: true, ext: r.ext, source: r.source };
+        } catch (e) {
+            outputs.latex = { ok: false, error: e instanceof Error ? e.message : String(e) };
+        }
     }
     return outputs;
 }
@@ -88,7 +99,7 @@ function emitOutputs(def: FnDef): Record<string, CardResult> {
 // All real library calls, not a reimplementation, so whatever this shows
 // is genuinely what require("exprforge") produces, not an approximation
 // of it.
-export function useExprForge(source: string): ExprForgeResult {
+export function useExprForge(source: string, latexOptions?: LatexOptions): ExprForgeResult {
     return useMemo<ExprForgeResult>(() => {
         if (!source.trim()) {
             return { error: null, functions: [], fileOutputs: {} };
@@ -140,9 +151,9 @@ export function useExprForge(source: string): ExprForgeResult {
             } catch (e) {
                 return { error: e instanceof Error ? e.message : String(e), functions: [], fileOutputs: {} };
             }
-            functions.push({ def, outputs: emitOutputs(def), latexDocument: emitLatexDocument(def) });
+            functions.push({ def, outputs: emitOutputs(def, latexOptions), latexDocument: emitLatexDocument(def, latexOptions) });
         }
 
-        return { error: null, functions, fileOutputs: emitFileOutputs(functions.map((f) => f.def)) };
-    }, [source]);
+        return { error: null, functions, fileOutputs: emitFileOutputs(functions.map((f) => f.def), latexOptions) };
+    }, [source, latexOptions]);
 }

@@ -2,6 +2,10 @@ export interface Example {
     id: string;
     label: string;
     source: string;
+    // Extra emit options for the LaTeX card only (symbols, vectors; see
+    // the README's "Typeset output (LaTeX)" section). An example that
+    // sets this gets a "Vector notation" toggle in the toolbar.
+    latexOptions?: Record<string, unknown>;
 }
 
 // A small, deliberately varied set -- not trying to be exhaustive, just
@@ -12,12 +16,42 @@ export interface Example {
 // insignificant) -- matches emitters/exprsyntax.js's own printer output.
 export const EXAMPLES: Example[] = [
     {
-        id: "normalize",
-        label: "Normalize 2D vector",
-        source: `normalize(x, y):
+        id: "unit2d",
+        label: "Unit vector 2D (multi-output: nx, ny)",
+        source: `# Both components of the normalized vector (x, y) / |(x, y)|, with a
+# (0, 0) fallback for the zero vector.
+unitVector2(x, y):
   let mag = sqrt(x^2 + y^2);
-  return mag > 0 ? x / mag : 0;
+  return {
+    nx: mag > 0 ? x / mag : 0,
+    ny: mag > 0 ? y / mag : 0
+  };
 `,
+    },
+    {
+        id: "unit3dNotation",
+        label: "Unit vector 3D (LaTeX vector notation)",
+        source: `# The LaTeX card shows r-hat = r / |r| = (x / |r|, y / |r|, z / |r|) --
+# the "symbols" and "vectors" LaTeX options only change the typeset
+# output; the code in every other card is the plain scalar version.
+# No zero-vector guard, so a guarded select does not get in the way of
+# the middle vector step.
+unitVector3(x, y, z):
+  let mag = sqrt(x^2 + y^2 + z^2);
+  return {
+    nx: x / mag,
+    ny: y / mag,
+    nz: z / mag
+  };
+`,
+        latexOptions: {
+            symbols: { mag: "\\lVert\\mathbf{r}\\rVert" },
+            vectors: {
+                inputs: { r: ["x", "y", "z"] },
+                outputs: { r: { accent: "hat", components: ["nx", "ny", "nz"] } },
+                style: "bold",
+            },
+        },
     },
     {
         id: "fibonacci",
@@ -114,9 +148,9 @@ cyclicElem(arr: number[], m, i):
     {
         id: "normalize3",
         label: "Normalize 3D vector (multi-output: x, y, z)",
-        source: `# Same shape as math/index.js's real normalize3() helper -- falls
-# back to (0, 0, 0) rather than dividing by zero for the degenerate
-# input vector.
+        source: `# Multi-output like math/index.js's normalize3() helper, but not
+# identical: this one falls back to (0, 0, 0) for the zero vector,
+# while the helper's default fallback is (0, 1, 0).
 normalize3(x, y, z):
   let mag = sqrt(x^2 + y^2 + z^2);
   return {
