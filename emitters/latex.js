@@ -43,7 +43,35 @@
 // | "document" (a minimal standalone article using amsmath, which
 // provides aligned, cases, \operatorname, \text and \lvert). Applies to
 // functions and suites alike.
+//
+// `opts.symbols`: { name: "latex" }. Renders the identifier `name`
+// (parameter, let-bound or output name) as the given LaTeX, verbatim,
+// everywhere it appears. { mag: "\\lVert\\mathbf{r}\\rVert" } makes a let named
+// mag read as the norm of r. An override that is not a single letter or
+// command counts as multi-letter for implicit multiplication.
+//
+// `opts.vectors`: presentation only (vectors are not part of the AST and
+// nothing else about the function changes).
+//   { inputs:  { r: ["x", "y", "z"] },
+//     outputs: { r: { accent: "hat", components: ["nx", "ny", "nz"] } },
+//     style: "bold" }
+// An input group shows as one symbol in the signature. An output group
+// renders as one equation, \hat{\mathbf{r}} = (c1, c2, c3), with the middle
+// step \frac{\mathbf{r}}{D} added only when every component is a plain
+// numerator / D with the same D and the numerators are an input group's
+// components in order. `style`: "bold" (default, \mathbf{r}) | "arrow"
+// (\vec{r}); `accent`: none (default) | hat | bar | tilde | dot, and an
+// output group may be given as a bare array of components. A group whose
+// components are all present in a function applies; none present is
+// ignored; only some present throws.
+//
+// Always on: the generated name normalize3() uses for its shared length
+// renders as \ell, a product of two identical factors as a square, a select
+// repeating its enclosing select's condition collapses to the branch that
+// condition picks, and a multi-output field n.x (internally n__x) as n_{x}.
 const Emitter = require("./base.js");
+const { collectLets } = require("../ast.js");
+const { expandMacros } = require("../macros.js");
 
 const MUL_SYMBOLS = { implicit: null, cdot: "\\cdot", times: "\\times" };
 
@@ -110,7 +138,8 @@ function formatIdent(name, { greek = true, literal = false } = {}) {
     if (us > 0 && us < name.length - 1) {
         const base = formatIdentBase(name.slice(0, us), greek);
         if (!base.s.includes("_")) {
-            const sub = name.slice(us + 1);
+            const raw = name.slice(us + 1);
+            const sub = /^_+[^_]/.test(raw) ? raw.replace(/^_+/, "") : raw;
             const subStr = /^\d+$/.test(sub) || /^[A-Za-z]$/.test(sub) ? sub : `\\mathrm{${escapeText(sub)}}`;
             return { s: `${base.s}_{${subStr}}`, multi: base.multi };
         }
@@ -155,6 +184,120 @@ function args(rs) {
     return `\\left(${rs.map((r) => r.s).join(", ")}\\right)`;
 }
 
+// math/index.js's normalize3() binds its shared length to a generated name
+// of this shape (efMathNrmLen<counter>); it is an implementation detail, so
+// it renders as a plain \ell (numbered \ell_{1}, \ell_{2}, ... only when a
+// function holds more than one) instead of leaking the counter.
+const GENSYM_NAME = /^efMathNrmLen\d+$/;
+
+// A symbols override that is one letter or one command (optionally
+// subscripted) can sit next to another factor without a multiplication
+// sign; anything longer is treated like a multi-letter name.
+const SINGLE_SYMBOL = /^(?:[A-Za-z]|\\[A-Za-z]+)(?:_\{[^{}]*\}|_[A-Za-z0-9])?$/;
+
+const ACCENTS = { none: null, hat: "\\hat", bar: "\\bar", tilde: "\\tilde", dot: "\\dot" };
+const VECTOR_STYLES = ["bold", "arrow"];
+
+const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function checkSymbols(symbols, ext) {
+    if (symbols === undefined) return null;
+    if (symbols === null || typeof symbols !== "object" || Array.isArray(symbols)) {
+        throw new Error(`emitter for .${ext}: symbols must be an object mapping identifier names to LaTeX strings, got ${JSON.stringify(symbols)}`);
+    }
+    for (const [name, value] of Object.entries(symbols)) {
+        if (typeof value !== "string" || value.trim() === "") {
+            throw new Error(`emitter for .${ext}: symbols.${name} must be a non-empty LaTeX string, got ${JSON.stringify(value)}`);
+        }
+    }
+    return symbols;
+}
+
+function checkComponents(list, where, ext) {
+    if (!Array.isArray(list) || list.length < 2 || list.some((c) => typeof c !== "string" || !IDENT_RE.test(c)) || new Set(list).size !== list.length) {
+        throw new Error(`emitter for .${ext}: ${where} must be an array of at least two distinct identifier names, got ${JSON.stringify(list)}`);
+    }
+    return list;
+}
+
+// Normalizes opts.vectors to { style, inputs: [{name, components}],
+// outputs: [{name, components, accent}] }, or null when absent.
+function checkVectors(vectors, ext) {
+    if (vectors === undefined) return null;
+    if (vectors === null || typeof vectors !== "object" || Array.isArray(vectors)) {
+        throw new Error(`emitter for .${ext}: vectors must be an object with inputs, outputs and style, got ${JSON.stringify(vectors)}`);
+    }
+    for (const key of Object.keys(vectors)) {
+        if (!["inputs", "outputs", "style"].includes(key)) {
+            throw new Error(`emitter for .${ext}: unknown vectors option ${JSON.stringify(key)} -- expected inputs, outputs or style`);
+        }
+    }
+    const style = vectors.style ?? "bold";
+    if (!VECTOR_STYLES.includes(style)) {
+        throw new Error(`emitter for .${ext}: unknown vectors.style ${JSON.stringify(style)} -- expected one of: ${VECTOR_STYLES.join(", ")}`);
+    }
+    const group = (table, kind) => {
+        if (table === undefined) return [];
+        if (table === null || typeof table !== "object" || Array.isArray(table)) {
+            throw new Error(`emitter for .${ext}: vectors.${kind} must be an object mapping a vector name to its components`);
+        }
+        return Object.entries(table).map(([name, spec]) => {
+            const where = `vectors.${kind}.${name}`;
+            if (kind === "inputs") return { name, components: checkComponents(spec, where, ext), accent: null };
+            const long = Array.isArray(spec) ? { components: spec } : spec;
+            if (long === null || typeof long !== "object") {
+                throw new Error(`emitter for .${ext}: ${where} must be an array of components or { components, accent }`);
+            }
+            const accent = long.accent ?? "none";
+            if (!Object.hasOwn(ACCENTS, accent)) {
+                throw new Error(`emitter for .${ext}: unknown ${where}.accent ${JSON.stringify(accent)} -- expected one of: ${Object.keys(ACCENTS).join(", ")}`);
+            }
+            return { name, components: checkComponents(long.components, `${where}.components`, ext), accent };
+        });
+    };
+    const inputs = group(vectors.inputs, "inputs");
+    const outputs = group(vectors.outputs, "outputs");
+    for (const [list, kind] of [[inputs, "inputs"], [outputs, "outputs"]]) {
+        const owner = new Map();
+        for (const g of list) {
+            for (const c of g.components) {
+                if (owner.has(c)) {
+                    throw new Error(`emitter for .${ext}: "${c}" appears in both vectors.${kind}.${owner.get(c)} and vectors.${kind}.${g.name}`);
+                }
+                owner.set(c, g.name);
+            }
+        }
+    }
+    return { style, inputs, outputs };
+}
+
+// The groups that apply to one function: all components present, none
+// present (skipped), or some present (a configuration mistake: throws).
+function applicableGroups(groups, available, kind, fnName, ext) {
+    const out = [];
+    for (const g of groups) {
+        const present = g.components.filter((c) => available.includes(c));
+        if (present.length === 0) continue;
+        if (present.length < g.components.length) {
+            const missing = g.components.filter((c) => !available.includes(c));
+            throw new Error(`emitter for .${ext}: vector "${g.name}" in ${fnName} has only some of its ${kind} (missing ${missing.join(", ")})`);
+        }
+        out.push(g);
+    }
+    return out;
+}
+
+function vectorSymbol(name, style, accent) {
+    const single = /^[A-Za-z]$/.test(name) || GREEK.has(name);
+    const base = single ? formatIdent(name).s : escapeText(name);
+    const sym = style === "arrow" ? `\\vec{${single ? base : `\\mathit{${base}}`}}` : `\\mathbf{${base}}`;
+    return ACCENTS[accent] ? `${ACCENTS[accent]}{${sym}}` : sym;
+}
+
+function sameNode(a, b) {
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
 class LatexEmitter extends Emitter {
     // Two distinct identifiers can render identically (x1 and x_1 both as
     // x_{1}; theta1 and theta_1 both as \theta_{1}). Every rendered name
@@ -180,7 +323,10 @@ class LatexEmitter extends Emitter {
                 `emitter for .${this.ext}: unknown wrap ${JSON.stringify(wrap)} -- expected one of: ${Object.keys(WRAPS).join(", ")}`,
             );
         }
-        const bares = fns.map((fn) => this._emitBare(fn, registry, opts, mulSymbol, greekLetters));
+        const symbols = checkSymbols(opts.symbols, this.ext);
+        const vectors = checkVectors(opts.vectors, this.ext);
+        const cfg = { mulSymbol, greek: greekLetters, symbols, vectors };
+        const bares = fns.map((fn) => this._emitBare(fn, registry, opts, cfg));
         // A document is one file with one preamble: each function becomes its
         // own display block inside it, never a nested document.
         if (wrap === "document" && bares.length > 1) {
@@ -189,15 +335,39 @@ class LatexEmitter extends Emitter {
         return bares.map((b) => WRAPS[wrap](b)).join("\n");
     }
 
-    _emitBare(fn, registry, opts, mulSymbol, greekLetters) {
+    _emitBare(fn, registry, opts, cfg) {
         const prev = this._state;
         try {
-            this._state = { mulSymbol, greek: greekLetters, literal: new Set(), seen: new Map() };
+            // Expanded once up front: expanding twice would draw a second
+            // generated name for the same macro call.
+            fn = expandMacros(fn, null, registry);
+            const { body } = collectLets(fn.body);
+            const outputNodes = body.type === "outputs" ? body.fields : null;
+            const plan = {
+                inputs: applicableGroups(cfg.vectors?.inputs ?? [], fn.params, "inputs", fn.name, this.ext),
+                outputs: outputNodes ? applicableGroups(cfg.vectors?.outputs ?? [], Object.keys(outputNodes), "outputs", fn.name, this.ext) : [],
+                style: cfg.vectors?.style ?? "bold",
+            };
+            const fresh = (extra) => ({
+                mulSymbol: cfg.mulSymbol,
+                greek: cfg.greek,
+                symbols: cfg.symbols,
+                plan,
+                outputNodes,
+                literal: new Set(),
+                seen: new Map(),
+                gensyms: new Map(),
+                numberGensyms: false,
+                known: new Map(),
+                ...extra,
+            });
+            this._state = fresh();
             const first = super._emitBody(fn, registry, opts);
             const colliding = [...this._state.seen.values()].filter((names) => names.size > 1);
-            if (colliding.length === 0) return first;
+            const numberGensyms = this._state.gensyms.size > 1;
+            if (colliding.length === 0 && !numberGensyms) return first;
             const literal = new Set(colliding.flatMap((names) => [...names]));
-            this._state = { mulSymbol, greek: greekLetters, literal, seen: new Map() };
+            this._state = fresh({ literal, numberGensyms });
             return super._emitBody(fn, registry, opts);
         } finally {
             this._state = prev;
@@ -205,7 +375,14 @@ class LatexEmitter extends Emitter {
     }
 
     _ident(name) {
-        const st = this._state ?? { greek: true, literal: new Set(), seen: new Map() };
+        const st = this._state ?? { greek: true, literal: new Set(), seen: new Map(), gensyms: new Map() };
+        if (st.symbols && Object.hasOwn(st.symbols, name)) {
+            return { s: st.symbols[name].trim(), multi: !SINGLE_SYMBOL.test(st.symbols[name].trim()) };
+        }
+        if (GENSYM_NAME.test(name)) {
+            if (!st.gensyms.has(name)) st.gensyms.set(name, st.gensyms.size + 1);
+            return { s: st.numberGensyms ? `\\ell_{${st.gensyms.get(name)}}` : "\\ell", multi: false };
+        }
         const id = formatIdent(name, { greek: st.greek, literal: st.literal.has(name) });
         if (!st.seen.has(id.s)) st.seen.set(id.s, new Set());
         st.seen.get(id.s).add(name);
@@ -263,6 +440,9 @@ class LatexEmitter extends Emitter {
             const minPrec = op === "-" ? PREC.MUL : PREC.ADD;
             if (r.prec < minPrec || r.neg) r = paren(r);
             return { s: `${l.s} ${op} ${r.s}`, prec: PREC.ADD, neg: l.neg, first: l.first, last: r.last };
+        }
+        if (op === "*" && node.left.type !== "num" && sameNode(node.left, node.right)) {
+            return this._pow(node.left, { type: "num", value: 2 });
         }
         if (op === "*") {
             let l = this._r(node.left);
@@ -362,18 +542,44 @@ class LatexEmitter extends Emitter {
     // A chain of selects nested in each other's else-branch flattens into
     // one cases block (if / else if / ... / otherwise) -- same meaning,
     // far more readable than nested braces.
+    //
+    // A select nested inside a branch of another select with an identical
+    // condition is already decided there (the then-branch of "c" is only
+    // read when c holds), so it collapses to the branch that matches --
+    // this is what removes safeDiv's duplicated guard around a
+    // denominator.
     _select(node) {
+        const known = this._state?.known ?? new Map();
         const rows = [];
+        const pushed = [];
         let cur = node;
+        let settled = null;
         while (cur.type === "select") {
+            const key = JSON.stringify(cur.cond);
+            const decided = known.get(key);
+            if (decided === true) {
+                settled = cur.then;
+                break;
+            }
+            if (decided === false) {
+                cur = cur.else;
+                continue;
+            }
             const L = this._r(cur.cond.left).s;
             const R = this._r(cur.cond.right).s;
             const op = CMP_LATEX[cur.cond.op];
             if (!op) throw new Error(`emitter for .${this.ext}: unknown comparison operator "${cur.cond.op}"`);
-            rows.push(`${this._r(cur.then).s} & \\text{if } ${L} ${op} ${R}`);
+            known.set(key, true);
+            const thenStr = this._r(cur.then).s;
+            known.set(key, false);
+            pushed.push(key);
+            rows.push(`${thenStr} & \\text{if } ${L} ${op} ${R}`);
             cur = cur.else;
         }
-        rows.push(`${this._r(cur).s} & \\text{otherwise}`);
+        const last = this._r(settled ?? cur);
+        for (const key of pushed) known.delete(key);
+        if (rows.length === 0) return last;
+        rows.push(`${last.s} & \\text{otherwise}`);
         return {
             s: `\\begin{cases} ${rows.join(" \\\\ ")} \\end{cases}`,
             prec: PREC.CASES,
@@ -389,11 +595,44 @@ function signature(emitter, fn) {
 }
 
 function paramArgs(emitter, fn) {
-    return args(fn.params.map((p) => emitter._ident(p)));
+    const plan = emitter._state?.plan;
+    const groups = plan?.inputs ?? [];
+    const shown = [];
+    const done = new Set();
+    for (const p of fn.params) {
+        const g = groups.find((grp) => grp.components.includes(p));
+        if (!g) {
+            shown.push(emitter._ident(p));
+        } else if (!done.has(g)) {
+            done.add(g);
+            shown.push({ s: vectorSymbol(g.name, plan.style, "none") });
+        }
+    }
+    return args(shown);
 }
 
 function aligned(lines) {
     return `\\begin{aligned}\n${lines.map((l) => `  ${l}`).join(" \\\\\n")}\n\\end{aligned}\n`;
+}
+
+// One equation for a whole output vector: SYMBOL = \frac{r}{D} = (c1, ...).
+// The middle step is only produced when it is exactly what the components
+// already say: every component is a plain numerator / D with the same D,
+// and the numerators are an input vector's components in the same order.
+function vectorLine(emitter, group, outputStrs, plan) {
+    const tuple = `\\left(${group.components.map((c) => outputStrs[c]).join(", ")}\\right)`;
+    const sym = vectorSymbol(group.name, plan.style, group.accent);
+    const nodes = group.components.map((c) => emitter._state.outputNodes?.[c]);
+    const isDiv = nodes.every((n) => n && n.type === "bin" && n.op === "/" && n.left.type === "var");
+    if (isDiv) {
+        const numerators = nodes.map((n) => n.left.name);
+        const source = plan.inputs.find((g) => g.components.length === numerators.length && g.components.every((c, i) => c === numerators[i]));
+        if (source && nodes.every((n) => sameNode(n.right, nodes[0].right))) {
+            const den = emitter._r(nodes[0].right).s;
+            return `${sym} &= \\frac{${vectorSymbol(source.name, plan.style, "none")}}{${den}} = ${tuple}`;
+        }
+    }
+    return `${sym} &= ${tuple}`;
 }
 
 function letLines(emitter, letBindings) {
@@ -414,9 +653,18 @@ const emitter = new LatexEmitter({
     // \mathit{tangent}\left(t\right) = ..., after any shared definitions.
     formatSuite: function (fn, outputStrs, letBindings = []) {
         const params = paramArgs(this, fn);
-        const outLines = Object.entries(outputStrs).map(
-            ([name, valueStr]) => `${this._ident(name).s}${params} &= ${valueStr}`,
-        );
+        const plan = this._state?.plan ?? { inputs: [], outputs: [], style: "bold" };
+        const done = new Set();
+        const outLines = [];
+        for (const [name, valueStr] of Object.entries(outputStrs)) {
+            const g = plan.outputs.find((grp) => grp.components.includes(name));
+            if (!g) {
+                outLines.push(`${this._ident(name).s}${params} &= ${valueStr}`);
+            } else if (!done.has(g)) {
+                done.add(g);
+                outLines.push(vectorLine(this, g, outputStrs, plan));
+            }
+        }
         return aligned([...letLines(this, letBindings), ...outLines]);
     },
 });
