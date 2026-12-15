@@ -71,7 +71,7 @@ git log --oneline origin/main..HEAD
 ## Codebase
 
 ExprForge is a cross-language math expression code generator. Author a
-pure-arithmetic formula once as an AST, emit identical-behavior implementations
+pure-arithmetic formula once as an AST, emit matching-behavior implementations
 in <!-- exprforge:count:executable -->20<!-- /exprforge --> programming languages (executable targets) plus a native JS evaluator,
 LaTeX typeset output, and a printer for ExprForge's own syntax (<!-- exprforge:count:outputs -->22<!-- /exprforge --> output
 targets in total).
@@ -219,7 +219,7 @@ it in the same PR:
 Prefer count-free wording ("every registered target") where possible. Where a
 number is needed, use a marker. The convention is: N programming languages
 (executable targets), LaTeX typeset output, ExprForge's own syntax printer,
-M output targets in total. Claims about identical computed behavior cover the
+M output targets in total. Claims about identical computed behavior (arithmetic only; math functions use each target's native libm) cover the
 executable targets (plus the evaluator), not LaTeX or `expr`.
 
 Checklist when adding a new target:

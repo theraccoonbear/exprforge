@@ -1,7 +1,12 @@
 # Architecture Decision Records
 
 ExprForge's core promise is "author once, get identical behavior
-everywhere." In practice, several built-in primitives had real,
+everywhere."\* (\*Arithmetic is emitted with explicit parentheses so every
+target rounds the same way. Math functions call each target's native
+math library; every target is verified against the reference evaluator
+within 64 ULP, at sampled inputs, on Linux x86-64 (Ubuntu 24.04). Results
+on other platforms or libm implementations may differ in the last bits.
+See "Numeric guarantees" in the root `README.md`.) In practice, several built-in primitives had real,
 per-target divergences that were only found by auditing each target's
 actual compiler/interpreter behavior, not by reading documentation or
 assuming consistency. Each time that happened, the fix was the same

@@ -198,7 +198,7 @@ function docFacts() {
 function packageDescription() {
     const exec = executable();
     return (
-        "Author a math expression once as an AST (or readable infix text via expr/fn), emit identical-behavior " +
+        "Author a math expression once as an AST (or readable infix text via expr/fn), emit matching-behavior " +
         `implementations in ${exec.length} programming languages (${oxford(names(exec))}), ` +
         "plus a native evaluator, typeset LaTeX output, and a printer for its own readable syntax."
     );

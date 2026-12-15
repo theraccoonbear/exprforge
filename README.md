@@ -31,9 +31,11 @@
 ## Brief
 
 ExprForge authors a math formula once, as a small AST, and emits
-verified, identical-behavior implementations in <!-- exprforge:list:executable-dialects -->JavaScript, TypeScript, QB64, C, Java, Go, Rust, C#, Python, Lua, Perl, Ruby, PHP, Julia, R, Fortran, Zig, Scheme (Guile), COBOL (GnuCOBOL), and MATLAB/Octave<!-- /exprforge --> — plus a native in-process
+verified, identical-behavior[^numeric] implementations in <!-- exprforge:list:executable-dialects -->JavaScript, TypeScript, QB64, C, Java, Go, Rust, C#, Python, Lua, Perl, Ruby, PHP, Julia, R, Fortran, Zig, Scheme (Guile), COBOL (GnuCOBOL), and MATLAB/Octave<!-- /exprforge --> — plus a native in-process
 evaluator, a printer for its own readable syntax, and typeset LaTeX
 output for documenting the formula itself. No required dependencies.
+
+[^numeric]: Arithmetic (+ − × ÷) is emitted with explicit parentheses so every target rounds the same way. Math functions (`sin`, `cos`, `exp`, `log`, `pow`, ...) call each target's native math library; every target is verified against the reference evaluator within 64 ULP, at sampled inputs, on Linux x86-64 (Ubuntu 24.04). Results on other platforms or libm implementations may differ in the last bits. See [Numeric guarantees](#numeric-guarantees).
 
 **[▶ Try it live](https://theraccoonbear.github.io/exprforge/)** — write
 a formula in the browser and watch it emitted across every target
@@ -85,7 +87,7 @@ Two shapes of real use this tends to fall into:
 ## Intents
 
 **What it does**: turns one small, pure-arithmetic AST into
-identical-behavior source text for <!-- exprforge:count:executable -->20<!-- /exprforge --> programming languages (executable
+identical-behavior[\*](#numeric-guarantees) source text for <!-- exprforge:count:executable -->20<!-- /exprforge --> programming languages (executable
 targets), a native evaluator, typeset LaTeX output, and a printer for
 ExprForge's own syntax (<!-- exprforge:count:outputs -->22<!-- /exprforge --> output targets in total) — all from the same
 tree, walked once per target. Symbolic differentiation (`differentiate`) works over
@@ -427,7 +429,7 @@ what you'd expect from those languages directly — no surprise there.
 
 **Why standardize on away-from-zero specifically, and why now:**
 this library's entire value proposition is "author once, get identical
-behavior everywhere" — `round()` was the one primitive quietly not
+behavior everywhere"[\*](#numeric-guarantees) — `round()` was the one primitive quietly not
 living up to that (three incompatible native conventions, silently
 inherited with zero normalization). Away-from-zero was chosen because
 it was already the majority (<!-- exprforge:count:round-away -->11<!-- /exprforge --> of the <!-- exprforge:count:executable -->20<!-- /exprforge --> programming-language
@@ -595,6 +597,21 @@ using a ULP-based comparison (no absolute floor) and 17-significant-digit
 output. The decision log is in [`docs/adr/`](docs/adr/README.md); the
 boundary audit is
 [`0005`](docs/adr/0005-boundary-conditions.md).
+
+**Platform scope.** The comparison budget is 64 ULP for every
+operation, with only `boundary.rounding`, `boundary.roundPrecisionEdge`
+and `boundary.sign` required to match exactly. Arithmetic (+ - * /) is
+emitted with explicit parentheses; math functions (`sin`, `cos`, `tan`,
+`exp`, `log`, `pow`, `atan2`, `hypot`, ...) call each target's native math
+library, so they depend on that library. Verification covers sampled
+inputs, not a sweep, and every conformance workflow runs on Linux x86-64
+(Ubuntu 24.04); no other operating system or CPU architecture is tested,
+so results elsewhere may differ in the last bits. Measuring the real
+per-primitive spread, tightening the budgets and adding platforms are
+tracked in [#88](https://github.com/theraccoonbear/exprforge/issues/88);
+a portable math library that would give bit-identical transcendentals is
+a design question in
+[#89](https://github.com/theraccoonbear/exprforge/issues/89).
 
 **Unified on every target (with the one set of exceptions below):**
 
@@ -1034,7 +1051,7 @@ session.evaluate(doubled, [21]); // 42
 - **Two sessions never see each other's registrations**, even when both
   register the same name — registering `"helper"` in session A never
   collides with, or shadows, an unrelated `"helper"` in session B.
-- **Built-in primitives (`sqrt`, `pow`, ...) work identically everywhere**
+- **Built-in primitives (`sqrt`, `pow`, ...) are available in every session**
   — they're fixed and not registry-backed at all, so a session doesn't
   need, and can't be given, its own copy of them.
 - **No removal API.** A session's registry is a plain object,
